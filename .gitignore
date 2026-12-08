@@ -22,6 +22,10 @@ azure-browser-profile/
 avd-tauri/
 target/
 
+# Leftover Electron-era scratch dir (only dist/ + node_modules inside; the packager
+# copies the project honouring .gitignore, so listing it here keeps it out of the asar)
+avd-electron/
+
 # Web client telemetry logs (contain session/auth data)
 Web_Client_Logs*.txt
 
