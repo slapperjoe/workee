@@ -138,26 +138,26 @@
     };
   }
 
-  // Gate only. The client's settings UI shows the display options only when
+  // Gate. The client's settings UI shows the display options only when
   // window.innerWidth >= 1600, and that constant is inside the bundle, so we cannot
-  // change it - we can only answer differently when it is asked. Reporting the combined
-  // width of the virtual screens (double for a two-way split) is what the check is
-  // really asking: "is there room for two monitors side by side".
+  // change it - we can only answer differently when it is asked. This is now automatic:
+  // a window whose own half already passes the gate reports its true width (nothing to
+  // fake, and the taskbar snap math stays on-centre); only a window below the gate -
+  // which means a display under ~3200 px - is answered with the combined width, the
+  // "is there room for two monitors side by side" the check is really asking.
   //
   // It has to stay live: the client re-reads innerWidth on resize, so a value captured
-  // at inject time would go stale. We keep the original accessor and multiply its result.
+  // at inject time would go stale. We keep the original accessor and answer per call.
   // This does not affect monitor geometry - the layout math uses each window's own canvas
-  // rect, so each window's size still drives its own monitor. Only the UI gate sees the
-  // doubled number, plus the client's taskbar snap math, which can sit off-centre.
-  if (window.__workeeGateMode === 'double') {
-    var desc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
-    var realWidth = desc && desc.get ? desc.get : (desc && 'value' in desc ? function () { return desc.value; } : null);
-    if (realWidth) {
-      Object.defineProperty(window, 'innerWidth', {
-        configurable: true,
-        get: function () { return realWidth() * screens.length; },
-      });
-    }
+  // rect, so each window's size still drives its own monitor.
+  var GATE = 1600;
+  var desc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  var realWidth = desc && desc.get ? desc.get : (desc && 'value' in desc ? function () { return desc.value; } : null);
+  if (realWidth) {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      get: function () { var w = realWidth(); return w >= GATE ? w : w * screens.length; },
+    });
   }
 
   // Flight flags. The settings page reads these from the flight list the client fetches on

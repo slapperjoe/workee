@@ -49,6 +49,7 @@ let tabs = [];
 let activeTabId = 'main';
 let tabIdCounter = 0;
 let autoFillCreds = false;
+let presenceMirror = false;
 let credentialsWindow = null;
 const interstitialScheduled = new Set();
 
@@ -65,6 +66,9 @@ let zoomPercent = 100;
 // Widened for the two move arrows; the flag is the only place those controls exist when the bar
 // is auto-hidden, so they have to fit here.
 const FLAG_W = 100;
+// Bar height is used in both the injected CSS and layout(), so it lives here once.
+// Thinned from 36 to 28: the 12px text and 15px icons still centre comfortably.
+const BAR_H = 28;
 // Collapsed width: the grab handle only, so nothing in the corner is shown until the pointer
 // is on it or it is clicked. A BrowserView background cannot be made reliably transparent, so
 // the flag is sized to what is visible instead of painting an invisible area.
@@ -74,6 +78,7 @@ const GRACE_MS = 3000;
 let autoHideTabBar = false;
 let barHidden = false;
 let flagExpanded = false;
+let flagRight = true;   // pennant corner; settings default for this setup, toggleable
 let flagView = null;
 let collapseTimer = null;
 const signalingUrl = process.env.SCREENSHARE_SIGNALING_URL || 'ws://localhost:8080';
@@ -121,7 +126,6 @@ try {
 // each; Electron gives us neither, so screen-shim.js supplies a virtual two-screen world
 // and the popup.html request is honoured as a real window instead of a tab.
 let splitWindowsOn = false;
-let fakeWideGate = false;
 let uaOverride = false;
 // Flags the client reads from the flight list; this tenant reports them false, which is
 // what disables the multi-monitor control regardless of the screen or gate. The shim
@@ -194,7 +198,6 @@ function injectShim(wc, index) {
   })();
   const code = 'window.__workeeScreens=' + JSON.stringify(virtualScreens()) +
     ';window.__workeeScreenIndex=' + index +
-    ';window.__workeeGateMode=' + (fakeWideGate ? "'double'" : 'null') +
     ';window.__workeeFlightFlags=' + (flightFlagsOn ? JSON.stringify(FLIGHT_FLAGS) : 'null') +    ';' + src;
   try {
     wc.executeJavaScript(code).catch(function () {});
@@ -211,18 +214,19 @@ function reInjectShims() {
 }
 
 const tabBarContent = `<!DOCTYPE html><html><head><style>
-  html,body{margin:0;padding:0;background:#161b22;overflow:hidden;height:36px;font-family:system-ui,sans-serif}
-  .bar{display:flex;align-items:center;height:36px;width:100%}
-  .tabs{display:flex;flex:1;overflow:hidden;height:36px}
-  .t{display:inline-flex;align-items:center;padding:0 14px;font-size:12px;cursor:pointer;border-right:1px solid #30363d;white-space:nowrap;flex-shrink:0;color:#8b949e;height:36px}
+  html,body{margin:0;padding:0;background:#161b22;overflow:hidden;height:${BAR_H}px;font-family:system-ui,sans-serif}
+  .bar{display:flex;align-items:center;height:${BAR_H}px;width:100%}
+  .tabs{display:flex;flex:1;overflow:hidden;height:${BAR_H}px}
+  .t{display:inline-flex;align-items:center;padding:0 14px;font-size:12px;cursor:pointer;border-right:1px solid #30363d;white-space:nowrap;flex-shrink:0;color:#8b949e;height:${BAR_H}px}
   .t:hover{background:#21262d}
   .t.a{background:#0d1117;color:#c9d1d9}
   .t .tx{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:6px;border-radius:3px;flex-shrink:0}
   .t .tx svg{width:10px;height:10px;fill:#8b949e}
   .t .tx:hover{background:#30363d}
   .t .tx:hover svg{fill:#c9d1d9}
-  .controls{display:flex;align-items:center;gap:6px;padding:0 10px;border-left:1px solid #30363d;height:36px;flex-shrink:0}
-  .ctl{display:flex;align-items:center;gap:5px;cursor:pointer;padding:0 6px;height:36px;color:#8b949e;user-select:none;position:relative}
+  .t .ico{display:inline-flex;align-items:center;margin-right:6px}.t .ico svg{width:12px;height:12px;fill:currentColor}
+  .controls{display:flex;align-items:center;gap:6px;padding:0 10px;border-left:1px solid #30363d;height:${BAR_H}px;flex-shrink:0}
+  .ctl{display:flex;align-items:center;gap:5px;cursor:pointer;padding:0 6px;height:${BAR_H}px;color:#8b949e;user-select:none;position:relative}
   .ctl:hover{background:#21262d}
   .ctl svg{width:15px;height:15px;fill:#8b949e}
   .ctl .dot{width:7px;height:7px;border-radius:50%;background:#30363d}
@@ -230,7 +234,7 @@ const tabBarContent = `<!DOCTYPE html><html><head><style>
   .ctl.obs .dot{background:#58a6ff;box-shadow:0 0 4px #58a6ff}
   .ctl.off{color:#f85149}
   .ctl.off svg{fill:#f85149}
-  .ctl.off::after{content:'';position:absolute;left:6px;top:17px;width:15px;height:2px;background:#f85149;border-radius:1px;transform:rotate(-24deg);pointer-events:none}
+  .ctl.off::after{content:'';position:absolute;left:6px;top:13px;width:15px;height:2px;background:#f85149;border-radius:1px;transform:rotate(-24deg);pointer-events:none}
   .ctl.warn .dot{background:#d29922}
   .ctl .gear{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:3px;flex-shrink:0}
   .ctl .gear svg{width:12px;height:12px;fill:#8b949e}
@@ -246,9 +250,11 @@ const tabBarContent = `<!DOCTYPE html><html><head><style>
 
 // The corner handle shown when the bar is auto-hidden. The pennant itself is the
 // only thing in the document, so a pointerenter on the page == a hover on the flag.
-const flagContent = `<!DOCTYPE html><html><head><style>
+// The corner is baked into the document (radius and border sides), so changing the
+// setting re-loads this view; the bounds side is handled by layout().
+const flagContent = (right) => `<!DOCTYPE html><html><head><style>
   html,body{margin:0;padding:0;height:100%;background:#161b22;overflow:hidden}
-  #flag{display:flex;align-items:center;gap:5px;box-sizing:border-box;height:100%;padding:0 5px;cursor:pointer;border-right:1px solid #30363d;border-bottom:1px solid #30363d;border-radius:0 5px 0 0}
+  #flag{display:flex;align-items:center;gap:5px;box-sizing:border-box;height:100%;padding:0 5px;cursor:pointer;border-bottom:1px solid #30363d;${right ? 'border-left:1px solid #30363d;border-radius:5px 0 0 0' : 'border-right:1px solid #30363d;border-radius:0 5px 0 0'}}
   #flag svg{width:13px;height:13px;fill:#8b949e}
   #flag .dot{width:6px;height:6px;border-radius:50%;background:#30363d}
   #flag:hover{background:#21262d}
@@ -295,16 +301,17 @@ function layout() {
   if (!mainWindow) return;
   const [w, h] = mainWindow.getSize();
   const hidden = autoHideTabBar && barHidden;
-  const th = hidden ? 0 : 36;
+  const th = hidden ? 0 : BAR_H;
   if (hidden) {
     // The flag floats over the page corner, so the tab can use the full height.
     if (tabBarView) tabBarView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     if (flagView) {
-      flagView.setBounds({ x: 0, y: 0, width: flagExpanded ? FLAG_W : FLAG_MIN_W, height: FLAG_H });
+      const fw = flagExpanded ? FLAG_W : FLAG_MIN_W;
+      flagView.setBounds({ x: flagRight ? w - fw : 0, y: 0, width: fw, height: FLAG_H });
       try { mainWindow.setTopBrowserView(flagView); } catch (e) {}
     }
   } else {
-    if (tabBarView) tabBarView.setBounds({ x: 0, y: 0, width: w, height: 36 });
+    if (tabBarView) tabBarView.setBounds({ x: 0, y: 0, width: w, height: BAR_H });
     if (flagView) flagView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     try { mainWindow.setTopBrowserView(tabBarView); } catch (e) {}
   }
@@ -315,6 +322,15 @@ function layout() {
       t.view.setBounds({ x: 0, y: th, width: 0, height: 0 });
     }
   });
+}
+
+function applyFlag() {
+  // The corner is baked into the flag document, so a corner change reloads it; layout()
+  // then repositions the bounds.
+  try {
+    if (flagView) flagView.webContents.loadURL('data:text/html,' + encodeURIComponent(flagContent(flagRight)));
+  } catch (e) {}
+  layout();
 }
 
 function showTabBar() {
@@ -340,7 +356,7 @@ function pushState() {
   if (!tabBarView || !tabBarView.webContents || tabBarView.webContents.isDestroyed()) return;
   const t = activeTab();
   const state = {
-    tabs: tabs.map(x => ({ id: x.id, title: x.title, active: x.id === activeTabId })),
+    tabs: [...tabs.filter(x => !x.pinned), ...tabs.filter(x => x.pinned)].map(x => ({ id: x.id, title: x.title, active: x.id === activeTabId, pinned: !!x.pinned })),
     speaker: { muted: t ? t.muted : false, audible: t ? t.audible : false },
     mic: { enabled: t ? t.micEnabled : true, active: t ? t.micActive : false },
     videoSource: t ? t.videoSource : null,
@@ -359,10 +375,12 @@ function switchTab(id) {
   pushState();
 }
 
-function createTab(id, url, title) {
+function createTab(id, url, title, opts) {
+  opts = opts || {};
   const tab = {
     id: id,
     title: title || 'VM',
+    pinned: !!opts.pinned,
     audible: false,
     muted: false,
     micEnabled: true,
@@ -375,13 +393,13 @@ function createTab(id, url, title) {
   };
   const view = new BrowserView({
     webPreferences: {
-      preload: path.join(__dirname, 'preload-media.js'),
+      preload: path.join(__dirname, opts.preload || 'preload-media.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
   tab.view = view;
-  if (kaIntent && id !== 'main') { tab.kaActive = true; tab.kaStart = Date.now(); }
+  if (kaIntent && id !== 'main' && !tab.pinned) { tab.kaActive = true; tab.kaStart = Date.now(); }
   tabs.push(tab);
 
   const wc = view.webContents;
@@ -402,6 +420,7 @@ function createTab(id, url, title) {
   });
   const inject = () => {
     try { wc.setZoomFactor(zoomPercent / 100); } catch (e) {}
+    if (tab.pinned) return; // the settings view is our own page: no virtual screens, no media hook
     injectShim(wc, 1);
     if (!mediaHook) return;
     wc.executeJavaScript(mediaHook).then(() => {
@@ -565,6 +584,37 @@ function openCredentialsWindow() {
   credentialsWindow.on('closed', function() { credentialsWindow = null; });
 }
 
+// The settings screen is a pinned tab at the end of the tab bar. It renders from the live
+// values in main - toggling from anywhere pushes the state back.
+function pushSettings() {
+  const tab = tabs.find(t => t.id === 'settings');
+  if (!tab || !tab.view || !tab.view.webContents || tab.view.webContents.isDestroyed()) return;
+  let splitOpen = false;
+  splitOwners.forEach(function (w) { if (w && !w.isDestroyed()) splitOpen = true; });
+  tab.view.webContents.send('settings-state', {
+    name: app.getName() || 'AVD Electron',
+    version: app.getVersion() || 'unknown',
+    flags: {
+      autoFillCredentials: autoFillCreds,
+      autoHideTabBar: autoHideTabBar,
+      blockFullscreen: blockFullscreen,
+      presenceMirror: presenceMirror,
+      flagRight: flagRight,
+      splitWindows: splitWindowsOn,
+      uaOverride: uaOverride,
+      flightFlags: flightFlagsOn,
+    },
+    zoomPercent: zoomPercent,
+    splitOpen: splitOpen,
+  });
+}
+
+function createSettingsTab() {
+  const tab = createTab('settings', 'file://' + path.join(__dirname, 'settings.html'), 'Settings',
+    { pinned: true, preload: 'preload-settings.js' });
+  tab.view.webContents.on('dom-ready', function () { pushSettings(); });
+}
+
 function createWindow() {
   // The app does not size this window for the split path. On Wayland a client cannot move
   // or resize its own window after it is mapped, so neither a creation-time half nor a later
@@ -603,11 +653,12 @@ function createWindow() {
     },
   });
   flagView.setBackgroundColor('#161b22');
-  flagView.webContents.loadURL('data:text/html,' + encodeURIComponent(flagContent));
+  flagView.webContents.loadURL('data:text/html,' + encodeURIComponent(flagContent(flagRight)));
   mainWindow.addBrowserView(flagView);
 
   const mainTab = createTab('main', AVD_URL, 'Dashboard');
   activeTabId = 'main';
+  createSettingsTab();
   layout();
   pushState();
 }
@@ -690,19 +741,21 @@ app.on('browser-window-created', function (_event, w) {
 app.whenReady().then(function() {
   Menu.setApplicationMenu(null);
   // On Wayland a global shortcut can be refused (the compositor owns the key), so record whether
-  // it was actually taken. The menu item below is the reliable path.
+  // it was actually taken. The Devtools button in the settings window is the reliable path when
+  // the second window is open; this covers the focused window otherwise.
   const ok = globalShortcut.register('CommandOrControl+Shift+I', openDevtools);
-  console.log('[devtools] shortcut ' + (ok ? 'registered' : 'NOT registered - use the menu item'));
+  console.log('[devtools] shortcut ' + (ok ? 'registered' : 'NOT registered - use the settings window'));
   store.init(app.getPath('userData'));
   keepAliveDuration = store.get('keepAliveDuration', 30);
   kaIntent = store.get('keepAliveOn', false);
   blockFullscreen = store.get('blockFullscreen', false);
   autoHideTabBar = store.get('autoHideTabBar', false);
+  flagRight = store.get('flagRight', true);
   barHidden = autoHideTabBar;
   zoomPercent = store.get('zoomFactor', 100);
   autoFillCreds = store.get('autoFillCredentials', false);
+  presenceMirror = store.get('presenceMirror', false);
   splitWindowsOn = store.get('splitWindows', false);
-  fakeWideGate = store.get('fakeWideGate', false);
   uaOverride = store.get('uaOverride', false);
   flightFlagsOn = store.get('flightFlags', false);
   DEFAULT_UA = session.defaultSession.userAgent;
@@ -719,8 +772,9 @@ app.whenReady().then(function() {
 
   credentials.init(app.getPath('userData'));
   console.log('[credentials] backend: ' + credentials.getBackend());
-  console.log('[workee] options: splitWindows=' + splitWindowsOn + ' gateMode=' + (fakeWideGate ? 'double' : 'off') +
-    ' uaOverride=' + uaOverride + ' flightFlags=' + flightFlagsOn + ' autoHideTabBar=' + autoHideTabBar + ' keepAliveOn=' + kaIntent);
+  console.log('[workee] options: splitWindows=' + splitWindowsOn +
+    ' uaOverride=' + uaOverride + ' flightFlags=' + flightFlagsOn + ' autoHideTabBar=' + autoHideTabBar +
+    ' keepAliveOn=' + kaIntent + ' presenceMirror=' + presenceMirror + ' flagCorner=' + (flagRight ? 'right' : 'left'));
   autofill.init({
     enabled: function() { return autoFillCreds; },
     getPassword: function() { return credentials.available() ? credentials.load() : null; },
@@ -906,149 +960,70 @@ app.whenReady().then(function() {
     }, GRACE_MS);
   });
 
-  ipcMain.on('app-menu', function() {
-    const title = app.getName() || 'AVD Electron';
-    const menu = Menu.buildFromTemplate([
-      {
-        label: 'About ' + title,
-        click: function() {
-          dialog.showMessageBox(mainWindow, {
-            type: 'info',
-            title: 'About ' + title,
-            message: title,
-            detail: 'Version ' + (app.getVersion() || 'unknown'),
-          });
-        },
-      },
-      {
-        label: 'VM sign-in credentials…',
-        click: function() { openCredentialsWindow(); },
-      },
-      {
-        type: 'checkbox',
-        label: 'Auto-fill VM credentials',
-        checked: autoFillCreds,
-        click: function() {
-          autoFillCreds = !autoFillCreds;
-          store.set('autoFillCredentials', autoFillCreds);
-          console.log('[autofill] auto-fill ' + (autoFillCreds ? 'enabled' : 'disabled'));
-        },
-      },
-      {
-        type: 'checkbox',
-        label: 'Auto-hide tab bar',
-        checked: autoHideTabBar,
-        click: function() {
-          autoHideTabBar = !autoHideTabBar;
-          store.set('autoHideTabBar', autoHideTabBar);
-          barHidden = autoHideTabBar;
-          layout();
-          pushState();
-        },
-      },
-      {
-        type: 'checkbox',
-        label: 'Prevent auto-fullscreen',
-        checked: blockFullscreen,
-        click: function() {
-          toggleBlockFullscreen();
-        },
-      },
-      { type: 'separator' },
-      {
-        label: 'One window per monitor (experimental)',
-        submenu: [
-          {
-            type: 'checkbox',
-            label: 'Use the client window-per-monitor path',
-            checked: splitWindowsOn,
-            click: function() {
-              splitWindowsOn = !splitWindowsOn;
-              store.set('splitWindows', splitWindowsOn);
-              reInjectShims();
-            },
-          },
-          {
-            type: 'checkbox',
-            label: 'Report double width to the ≥1600 gate (UI only)',
-            checked: fakeWideGate,
-            click: function() {
-              fakeWideGate = !fakeWideGate;
-              store.set('fakeWideGate', fakeWideGate);
-              reInjectShims();
-            },
-          },
-          {
-            type: 'checkbox',
-            label: 'Report a Chrome user agent (needs tab reload)',
-            checked: uaOverride,
-            click: function() {
-              uaOverride = !uaOverride;
-              store.set('uaOverride', uaOverride);
-              applyUserAgent();
-            },
-          },
-          {
-            type: 'checkbox',
-            label: 'Force flight flags (needs tab reload)',
-            checked: flightFlagsOn,
-            click: function() {
-              flightFlagsOn = !flightFlagsOn;
-              store.set('flightFlags', flightFlagsOn);
-              reInjectShims();
-            },
-          },
-          {
-            label: 'Inspect the second window',
-            enabled: splitOwners.has(activeTabId),
-            click: function() {
-              const w = splitOwners.get(activeTabId);
-              if (!w || w.isDestroyed()) return;
-              w.webContents.openDevTools({ mode: 'detach' });
-            },
-          },
-          {
-            label: 'Reload the second window',
-            enabled: splitOwners.has(activeTabId),
-            click: function() {
-              const w = splitOwners.get(activeTabId);
-              if (!w || w.isDestroyed()) return;
-              // The shim is read from disk per injection, so this re-runs whatever the
-              // current screen-shim.js contains - no app restart needed to test a change.
-              injectShim(w.webContents, 0);
-              w.webContents.reload();
-            },
-          },
-          {
-            label: 'Rejoin split windows',
-            enabled: splitOwners.has(activeTabId),
-            click: function() {
-              const w = splitOwners.get(activeTabId);
-              if (w && !w.isDestroyed()) w.close();
-            },
-          },
-        ],
-      },
-      { type: 'separator' },
-      {
-        label: 'Interface scale',
-        submenu: [80, 90, 100, 110, 125, 150, 175, 200].map(function(p) {
-          return {
-            label: p + '%',
-            type: 'radio',
-            checked: zoomPercent === p,
-            click: function() { setZoomPercent(p); },
-          };
-        }),
-      },
-      { type: 'separator' },
-      { label: 'Quit', click: function() { app.quit(); } },
-    ]);
-    menu.popup({ window: mainWindow });
+  ipcMain.on('settings-toggle', function(_event, key) {
+    if (key === 'autoFillCredentials') {
+      autoFillCreds = !autoFillCreds;
+      store.set('autoFillCredentials', autoFillCreds);
+      console.log('[autofill] auto-fill ' + (autoFillCreds ? 'enabled' : 'disabled'));
+    } else if (key === 'autoHideTabBar') {
+      autoHideTabBar = !autoHideTabBar;
+      store.set('autoHideTabBar', autoHideTabBar);
+      barHidden = autoHideTabBar;
+      layout();
+      pushState();
+    } else if (key === 'blockFullscreen') {
+      toggleBlockFullscreen();
+    } else if (key === 'presenceMirror') {
+      presenceMirror = !presenceMirror;
+      store.set('presenceMirror', presenceMirror);
+      console.log('[keep-alive] presence mirror ' + (presenceMirror ? 'enabled' : 'disabled'));
+    } else if (key === 'flagRight') {
+      flagRight = !flagRight;
+      store.set('flagRight', flagRight);
+      applyFlag();
+    } else if (key === 'splitWindows') {
+      splitWindowsOn = !splitWindowsOn;
+      store.set('splitWindows', splitWindowsOn);
+      reInjectShims();
+    } else if (key === 'uaOverride') {
+      uaOverride = !uaOverride;
+      store.set('uaOverride', uaOverride);
+      applyUserAgent();
+    } else if (key === 'flightFlags') {
+      flightFlagsOn = !flightFlagsOn;
+      store.set('flightFlags', flightFlagsOn);
+      reInjectShims();
+    } else {
+      return;
+    }
+    pushSettings();
+  });
+
+  ipcMain.on('settings-zoom', function(_event, p) {
+    setZoomPercent(p);
+    pushSettings();
+  });
+
+  ipcMain.on('settings-action', function(_event, action) {
+    if (action === 'credentials') { openCredentialsWindow(); return; }
+    if (action === 'quit') { app.quit(); return; }
+    // The settings screen is not per-tab, so act on the active tab's second window,
+    // falling back to any live one. Both paths exist because no accelerators do.
+    let w = splitOwners.has(activeTabId) ? splitOwners.get(activeTabId) : null;
+    if (!w) { for (const x of splitOwners.values()) { if (x && !x.isDestroyed()) { w = x; break; } } }
+    if (!w || w.isDestroyed()) return;
+    if (action === 'devtools') {
+      w.webContents.openDevTools({ mode: 'detach' });
+    } else if (action === 'reload') {
+      // The shim is read from disk per injection, so this re-runs whatever the
+      // current screen-shim.js contains - no app restart needed to test a change.
+      injectShim(w.webContents, 0);
+      w.webContents.reload();
+    }
   });
   ipcMain.on('close-tab', function(_event, id) {
     const tab = tabs.find(t => t.id === id);
-    if (!tab || id === 'main') return;
+    if (!tab || id === 'main' || tab.pinned) return;
     dialog.showMessageBox(mainWindow, {
       type: 'warning',
       buttons: ['Close', 'Cancel'],
@@ -1065,11 +1040,21 @@ app.whenReady().then(function() {
   setInterval(function() {
     const now = Date.now();
     const durationMs = keepAliveDuration * 60 * 1000;
+    // Presence mirror (opt-in): while the app is unfocused the user is active elsewhere on the
+    // host, so the mirror re-arms instead of letting the window expire. It reuses the same
+    // trusted nudge channel - sendInputEvent events count as real activity to the page. When
+    // focus returns, normal rules apply and genuine input resets as it already does.
+    const mirroring = presenceMirror && mainWindow && !mainWindow.isFocused();
     const activeTabs = [];
     tabs.forEach(function(t) {
       if (t.id === 'main' || !t.kaActive) return;
       if (now - t.kaStart >= durationMs) {
-        t.kaActive = false;
+        if (mirroring && t.isWebclient) {
+          t.kaStart = now;
+          console.log('[keep-alive] presence mirror (unfocused): re-armed ' + (t.title || t.id));
+        } else {
+          t.kaActive = false;
+        }
       } else if (t.kaResetFlag) {
         const left = durationMs - (now - t.kaStart);
         console.log('[keep-alive] timer reset by activity on ' + (t.title || t.id) + ': will nudge for ' + fmtRemaining(left) + ' (until ' + new Date(now + left).toLocaleString() + ')');

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html,body{margin:0;background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;font-size:13px}
+  .wrap{padding:14px;max-width:620px}
+  h1{font-size:13px;margin:0 0 10px;font-weight:600}
+  h2{font-size:11px;margin:14px 0 6px;color:#8b949e;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+  .opt{display:flex;gap:8px;align-items:flex-start;margin:8px 0}
+  .opt input[type=checkbox]{margin-top:2px;accent-color:#58a6ff}
+  .opt b{display:block;font-weight:500}
+  .note{display:block;font-size:11px;color:#6e7681;margin:4px 0}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  button{background:#21262d;border:1px solid #30363d;color:#c9d1d9;border-radius:4px;padding:5px 10px;font-size:12px;cursor:pointer}
+  button:hover{background:#30363d}
+  button:disabled{opacity:.45;cursor:default}
+  .chips button.on{border-color:#58a6ff;background:#161b22}
+  button.d{color:#f85149}
+  .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+  .foot{margin-top:14px;padding-top:10px;border-top:1px solid #21262d;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#6e7681}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Settings</h1>
+
+  <h2>Session behaviour</h2>
+  <div class="opt"><input type="checkbox" data-key="autoFillCredentials"><div><b>Auto-fill VM credentials</b><span class="note">Fills and submits the password when the re-auth window opens; MFA codes stay manual.</span></div></div>
+  <div class="opt"><input type="checkbox" data-key="autoHideTabBar"><div><b>Auto-hide tab bar</b><span class="note">Shows only the grab handle until hovered.</span></div></div>
+  <div class="opt"><input type="checkbox" data-key="blockFullscreen"><div><b>Prevent auto-fullscreen</b></div></div>
+  <div class="opt"><input type="checkbox" data-key="flagRight"><div><b>Auto-hide flag in the top-right corner</b><span class="note">The grab pennant sits top-right instead of top-left when the bar is hidden. On by default for this setup.</span></div></div>
+  <div class="opt"><input type="checkbox" data-key="presenceMirror"><div><b>Mirror presence while unfocused</b><span class="note">While you work in another app, keep the webclient session counted as active through the same trusted key nudge keep-alive uses. Needs keep-alive on; nothing synthetic reaches the VM itself, so app presence inside the Cloud PC is unaffected.</span></div></div>
+  <div class="row"><button data-action="credentials">VM sign-in credentials…</button></div>
+
+  <h2>Multi-monitor windows (experimental)</h2>
+  <div class="opt"><input type="checkbox" data-key="splitWindows"><div><b>One window per virtual screen</b><span class="note">Turning this off needs the tab reloaded - the fake screen world cannot be taken back out of a page that already ran it.</span></div></div>
+  <span class="note">The ≥1600 display-settings gate is answered per window automatically: true width when it passes, combined width when below. No knob for this.</span>
+  <div class="opt"><input type="checkbox" data-key="uaOverride"><div><b>Report a Chrome user agent</b><span class="note">Needed for this path: the client's platform check fails only on the UA, and it gates the display settings. Sign-in pages keep the real UA. Needs tab reload.</span></div></div>
+  <div class="opt"><input type="checkbox" data-key="flightFlags"><div><b>Force the multi-monitor flight flags</b><span class="note">Needed for this path: this tenant reports them false, which alone disables the display control. Rewritten in the page. Needs tab reload.</span></div></div>
+  <div class="row"><button data-action="devtools" id="b-devtools" disabled>Devtools for the second window</button><button data-action="reload" id="b-reload" disabled>Reload the second window</button></div>
+  <span class="note">Closing the second window rejoins the session - that is the client's own path, so there is no Rejoin button.</span>
+
+  <h2>Interface scale</h2>
+  <div class="chips" id="zoom"></div>
+
+  <div class="foot"><span id="ver"></span><button class="d" data-action="quit">Quit</button></div>
+</div>
+<script>
+  var ZOOMS = [80, 90, 100, 110, 125, 150, 175, 200];
+  var chips = document.getElementById('zoom');
+  ZOOMS.forEach(function (p) {
+    var b = document.createElement('button');
+    b.textContent = p + '%';
+    b.dataset.p = p;
+    b.onclick = function () { window.api.zoom(p); };
+    chips.appendChild(b);
+  });
+  window.api.onState(function (d) {
+    document.getElementById('ver').textContent = d.name + ' ' + d.version;
+    document.querySelectorAll('input[type=checkbox]').forEach(function (cb) {
+      cb.checked = !!(d.flags && d.flags[cb.dataset.key]);
+    });
+    document.getElementById('b-devtools').disabled = !d.splitOpen;
+    document.getElementById('b-reload').disabled = !d.splitOpen;
+    chips.querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('on', Number(b.dataset.p) === d.zoomPercent);
+    });
+  });
+  document.querySelectorAll('input[type=checkbox]').forEach(function (cb) {
+    cb.onchange = function () { window.api.toggle(cb.dataset.key); };
+  });
+  document.querySelectorAll('button[data-action]').forEach(function (b) {
+    b.onclick = function () { window.api.action(b.dataset.action); };
+  });
+</script>
+</body>
+</html>
