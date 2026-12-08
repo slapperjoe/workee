@@ -74,7 +74,7 @@ const BAR_H = 28;
 // the flag is sized to what is visible instead of painting an invisible area.
 const FLAG_MIN_W = 24;
 const FLAG_H = 18;
-const GRACE_MS = 3000;
+const GRACE_MS = 10000;   // how long a re-shown bar stays before collapsing; was 3000
 let autoHideTabBar = false;
 let barHidden = false;
 let flagExpanded = false;
@@ -236,10 +236,6 @@ const tabBarContent = `<!DOCTYPE html><html><head><style>
   .ctl.off svg{fill:#f85149}
   .ctl.off::after{content:'';position:absolute;left:6px;top:13px;width:15px;height:2px;background:#f85149;border-radius:1px;transform:rotate(-24deg);pointer-events:none}
   .ctl.warn .dot{background:#d29922}
-  .ctl .gear{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:3px;flex-shrink:0}
-  .ctl .gear svg{width:12px;height:12px;fill:#8b949e}
-  .ctl .gear:hover{background:#30363d}
-  .ctl .gear:hover svg{fill:#c9d1d9}
   .ctl .lbl{font-size:10px;color:#6e7681;max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   </style></head><body>
   <div class="bar">
@@ -525,6 +521,30 @@ function safeInput(wc, evt) {
   }
 }
 
+// Shared paths so the tab-bar widget and the settings tab change the same state.
+function toggleKeepAlive() {
+  kaIntent = !kaIntent;
+  store.set('keepAliveOn', kaIntent);
+  tabs.forEach(function(t) {
+    if (t.id === 'main') return;
+    if (kaIntent) { t.kaActive = true; t.kaStart = Date.now(); }
+    else { t.kaActive = false; }
+  });
+  pushState();
+  pushSettings();
+}
+
+function setKeepAliveDuration(duration) {
+  keepAliveDuration = duration;
+  store.set('keepAliveDuration', duration);
+  tabs.forEach(function(t) {
+    if (t.id === 'main' || !t.kaActive) return;
+    t.kaStart = Date.now();
+  });
+  pushState();
+  pushSettings();
+}
+
 function applyBlockFullscreen() {
   tabs.forEach(t => {
     t.view.webContents.executeJavaScript(
@@ -605,6 +625,7 @@ function pushSettings() {
       flightFlags: flightFlagsOn,
     },
     zoomPercent: zoomPercent,
+    keepAlive: { on: kaIntent, duration: keepAliveDuration },
     splitOpen: splitOpen,
   });
 }
@@ -886,37 +907,9 @@ app.whenReady().then(function() {
     if (screensharing) stopScreenShare();
     else startScreenShare();
   });
-  ipcMain.on('toggle-keepalive', function() {
-    kaIntent = !kaIntent;
-    store.set('keepAliveOn', kaIntent);
-    tabs.forEach(function(t) {
-      if (t.id === 'main') return;
-      if (kaIntent) { t.kaActive = true; t.kaStart = Date.now(); }
-      else { t.kaActive = false; }
-    });
-    pushState();
-  });
-  ipcMain.on('keepalive-duration', function(_event, duration) {
-    keepAliveDuration = duration;
-    store.set('keepAliveDuration', duration);
-    tabs.forEach(function(t) {
-      if (t.id === 'main' || !t.kaActive) return;
-      t.kaStart = Date.now();
-    });
-    pushState();
-  });
-  ipcMain.on('keepalive-gear', function() {
-    const options = [15, 30, 60, 90, 120];
-    const menu = Menu.buildFromTemplate(options.map(function(d) {
-      return {
-        label: d + ' min',
-        type: 'radio',
-        checked: keepAliveDuration === d,
-        click: function() { ipcMain.emit('keepalive-duration', null, d); },
-      };
-    }));
-    menu.popup({ window: mainWindow });
-  });
+  ipcMain.on('toggle-keepalive', function() { toggleKeepAlive(); });
+  ipcMain.on('keepalive-duration', function(_event, duration) { setKeepAliveDuration(duration); });
+  ipcMain.on('settings-keepalive', function(_event, duration) { setKeepAliveDuration(duration); });
   ipcMain.on('keepalive-input', function(event) {
     const t = tabForWebContents(event.sender);
     if (!t || !t.kaActive) return;
@@ -977,6 +970,8 @@ app.whenReady().then(function() {
       presenceMirror = !presenceMirror;
       store.set('presenceMirror', presenceMirror);
       console.log('[keep-alive] presence mirror ' + (presenceMirror ? 'enabled' : 'disabled'));
+    } else if (key === 'keepAliveOn') {
+      toggleKeepAlive();
     } else if (key === 'flagRight') {
       flagRight = !flagRight;
       store.set('flagRight', flagRight);

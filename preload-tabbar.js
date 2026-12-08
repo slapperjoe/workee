@@ -48,15 +48,10 @@ function render(state) {
     '<div class="ctl ' + micCls + '" id="mic" title="Microphone: ' + esc(inLabel) + '">' + MIC +
     '<span class="dot"></span><span class="lbl">' + esc(inLabel) + '</span></div>' +
     '<div class="ctl ' + kaCls + '" id="ka" title="' + esc(kaTitle) + '">' + KA +
-     '<span class="dot"></span><span class="lbl">Keep</span>' +
-     '<span class="gear" id="kagear" title="Keep-alive inactivity duration">' + GEAR + '</span></div>';
+     '<span class="dot"></span><span class="lbl">Keep</span></div>';
   document.getElementById('spk').onclick = () => ipcRenderer.send('toggle-speaker');
   document.getElementById('mic').onclick = () => ipcRenderer.send('toggle-mic');
   document.getElementById('ka').onclick = () => ipcRenderer.send('toggle-keepalive');
-  document.getElementById('kagear').onclick = (e) => {
-    e.stopPropagation();
-    ipcRenderer.send('keepalive-gear');
-  };
   document.getElementById('mvleft').onclick = () => ipcRenderer.send('move-focus', 'left');
   document.getElementById('mvright').onclick = () => ipcRenderer.send('move-focus', 'right');
 }

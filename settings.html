@@ -27,7 +27,9 @@
 
   <h2>Session behaviour</h2>
   <div class="opt"><input type="checkbox" data-key="autoFillCredentials"><div><b>Auto-fill VM credentials</b><span class="note">Fills and submits the password when the re-auth window opens; MFA codes stay manual.</span></div></div>
-  <div class="opt"><input type="checkbox" data-key="autoHideTabBar"><div><b>Auto-hide tab bar</b><span class="note">Shows only the grab handle until hovered.</span></div></div>
+  <div class="opt"><input type="checkbox" data-key="autoHideTabBar"><div><b>Auto-hide tab bar</b><span class="note">Shows only the grab handle until hovered. A re-shown bar stays up 10 seconds after the pointer leaves.</span></div></div>
+  <div class="opt"><input type="checkbox" data-key="keepAliveOn"><div><b>Keep the session active</b><span class="note">Inactivity window: while on, the webclient is counted as active for this long after the last activity, kept fresh by the harmless trusted nudge. The bar widget stays as the quick toggle; the duration lives here.</span></div></div>
+  <div class="chips" id="ka"></div>
   <div class="opt"><input type="checkbox" data-key="blockFullscreen"><div><b>Prevent auto-fullscreen</b></div></div>
   <div class="opt"><input type="checkbox" data-key="flagRight"><div><b>Auto-hide flag in the top-right corner</b><span class="note">The grab pennant sits top-right instead of top-left when the bar is hidden. On by default for this setup.</span></div></div>
   <div class="opt"><input type="checkbox" data-key="presenceMirror"><div><b>Mirror presence while unfocused</b><span class="note">While you work in another app, keep the webclient session counted as active through the same trusted key nudge keep-alive uses. Needs keep-alive on; nothing synthetic reaches the VM itself, so app presence inside the Cloud PC is unaffected.</span></div></div>
@@ -48,7 +50,16 @@
 </div>
 <script>
   var ZOOMS = [80, 90, 100, 110, 125, 150, 175, 200];
+  var KADUR = [15, 30, 60, 90, 120];
   var chips = document.getElementById('zoom');
+  var kaEl = document.getElementById('ka');
+  KADUR.forEach(function (d) {
+    var b = document.createElement('button');
+    b.textContent = d + ' min';
+    b.dataset.d = d;
+    b.onclick = function () { window.api.keepalive(d); };
+    kaEl.appendChild(b);
+  });
   ZOOMS.forEach(function (p) {
     var b = document.createElement('button');
     b.textContent = p + '%';
@@ -65,6 +76,9 @@
     document.getElementById('b-reload').disabled = !d.splitOpen;
     chips.querySelectorAll('button').forEach(function (b) {
       b.classList.toggle('on', Number(b.dataset.p) === d.zoomPercent);
+    });
+    kaEl.querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('on', Number(b.dataset.d) === (d.keepAlive && d.keepAlive.duration));
     });
   });
   document.querySelectorAll('input[type=checkbox]').forEach(function (cb) {
